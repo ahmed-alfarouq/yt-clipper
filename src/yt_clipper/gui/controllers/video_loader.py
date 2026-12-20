@@ -33,8 +33,8 @@ logger = get_logger(__name__)
 from yt_clipper.core.playlist_utils import (
     sort_videos_by_publish_date,
     filter_available_videos,
-    detect_youtube_url_type,
 )
+from yt_clipper.core.url_type import URL_TYPE_PLAYLIST, detect_url_type
 
 THUMBNAIL_SIZE = (120, 68)
 
@@ -78,9 +78,9 @@ class VideoLoaderController:
         except Exception as exc:
             logger.debug("Download button could not be disabled while loading: %s", describe_failure(exc))
 
-        url_type = detect_youtube_url_type(url)
+        url_type = detect_url_type(url)
         try:
-            if url_type == "playlist":
+            if url_type == URL_TYPE_PLAYLIST:
                 try:
                     app.show_playlist_preview()
                 except Exception as exc:

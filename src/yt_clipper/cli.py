@@ -5,8 +5,8 @@ from pathlib import Path
 from yt_clipper.core import downloader
 from yt_clipper.core.errors import DownloadCancelled
 from yt_clipper.core.log import safe_message
+from yt_clipper.core.url_type import URL_TYPE_VIDEO, detect_url_type
 from yt_clipper.core.utils import (
-    detect_youtube_url_type,
     sanitize_filename,
     time_to_seconds,
 )
@@ -37,14 +37,15 @@ def _resolve_clip_range(parser, args):
 
     (None, None) means "no clip range", which is the same contract the GUI
     playlist path and download_clip() already use for downloading a video in
-    full. A playlist may omit the range; anything else still requires it, so
-    single-video usage is unchanged (and still fails fast, before any network
-    call, using the same offline URL detection the GUI uses).
+    full. A playlist may omit the range. A URL that is certainly one video
+    still fails fast, before any network call; a URL whose type cannot be told
+    offline (any site without a recognisable URL scheme) is let through, and
+    main() rejects it after extraction if it turns out to be a single video.
     """
     if bool(args.start) != bool(args.end):
         parser.error("start and end times must be given together")
     if not args.start:
-        if detect_youtube_url_type(args.url) != "playlist":
+        if detect_url_type(args.url) == URL_TYPE_VIDEO:
             parser.error("start and end times are required unless using --list-formats")
         return None, None
     return time_to_seconds(args.start), time_to_seconds(args.end)

@@ -30,6 +30,7 @@ from pathlib import Path
 import helpers  # noqa: F402  (sets sys.path + a throwaway XDG_CONFIG_HOME)
 
 from yt_clipper.core import playlist_utils  # noqa: E402
+from yt_clipper.core import url_type  # noqa: E402
 from yt_clipper.core import utils as legacy_utils  # noqa: E402
 
 gui = helpers.import_gui_modules()  # noqa: E402
@@ -98,8 +99,8 @@ class TestCanonicalImportsAfterFallbackRemoval(unittest.TestCase):
                       playlist_utils.filter_available_videos)
         self.assertIs(video_loader_module.sort_videos_by_publish_date,
                       playlist_utils.sort_videos_by_publish_date)
-        self.assertIs(video_loader_module.detect_youtube_url_type,
-                      playlist_utils.detect_youtube_url_type)
+        self.assertIs(video_loader_module.detect_url_type,
+                      url_type.detect_url_type)
         self.assertIs(queue_controller_module.filter_available_videos,
                       playlist_utils.filter_available_videos)
         self.assertIs(playlist_preview_module.format_publish_date,
@@ -151,8 +152,7 @@ class TestCanonicalImportsAfterFallbackRemoval(unittest.TestCase):
         """The CLI's own import line is the live consumer of that surface."""
         from yt_clipper import cli as cli_module
         self.assertIs(cli_module.sanitize_filename, legacy_utils.sanitize_filename)
-        self.assertIs(cli_module.detect_youtube_url_type,
-                      playlist_utils.detect_youtube_url_type)
+        self.assertIs(cli_module.detect_url_type, url_type.detect_url_type)
         self.assertIs(cli_module.time_to_seconds, legacy_utils.time_to_seconds)
 
 
