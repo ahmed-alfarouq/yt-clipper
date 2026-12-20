@@ -250,6 +250,19 @@ def get_video_info(url, cancel_event=None, on_retry=None):
     }
 
 
+def _is_known_other_site(extractor_key):
+    """True only when yt-dlp positively identified a site other than YouTube.
+
+    `extractor_key` is the yt-dlp extractor behind a playlist ("YoutubeTab",
+    "Vimeo", ...) or behind one of its entries (`ie_key`). A missing or empty
+    key is NOT "another site": a source that cannot be identified keeps the
+    original YouTube behaviour, so this only ever switches that behaviour off
+    for a site yt-dlp has named.
+    """
+    key = str(extractor_key or "").strip().lower()
+    return bool(key) and not key.startswith("youtube")
+
+
 def expand_playlist(url, cancel_event=None, on_retry=None, max_videos=None):
     """Resolve a URL into one or more individual video entries.
 
@@ -265,7 +278,7 @@ def expand_playlist(url, cancel_event=None, on_retry=None, max_videos=None):
       Raw yt-dlp entries must NEVER reach preview/download. Filtering happens
       immediately after extraction, before building shared dataset.
 
-      YouTube playlist URL
+      playlist URL (any site)
           ↓
       yt-dlp extraction (extract_flat)
           ↓
@@ -281,10 +294,22 @@ def expand_playlist(url, cancel_event=None, on_retry=None, max_videos=None):
       VALIDATED entries (missing flat metadata filled in from the full check)
           ↓
       shared state -> Preview + Download (sorting happens in the GUI layer)
+
+    SITE AWARENESS:
+      Three steps of that flow exist only because of how YouTube lists videos:
+      rebuilding a watch URL from a bare video id, resolving UNKNOWN entries
+      with a full extraction, and the i.ytimg.com thumbnail fallback. They are
+      skipped for an entry whose extractor yt-dlp has named as another site
+      (see _is_known_other_site). There a bare id is skipped instead of being
+      turned into a YouTube link that cannot work, and a thin entry is kept as
+      listed - a real failure surfaces at download time, with no extra network
+      round trip per entry. Explicit "unavailable" signals still filter an
+      entry on every site.
     """
     ydl_options: dict[str, Any] = {
         "quiet": True,
         "extract_flat": "in_playlist",
+        # Read only by yt-dlp's YouTube tab extractor; other sites ignore it.
         "extractor_args": {"youtubetab": {"approximate_date": ["true"]}},
     }
     ydl_options.update(_get_ydl_logger_option())
@@ -382,7 +407,19 @@ def expand_playlist(url, cancel_event=None, on_retry=None, max_videos=None):
                     raw_entry.get("title") if isinstance(raw_entry, dict) else raw_entry,
                 )
                 continue
+            other_site = _is_known_other_site(
+                raw_entry.get("ie_key") or info.get("extractor_key")
+            )
             if not str(entry_url).startswith("http"):
+                if other_site:
+                    # A bare id only means something to the extractor that made
+                    # it. Guessing a YouTube link would queue a download that
+                    # can only fail, so the entry is left out, visibly.
+                    logger.warning(
+                        "Playlist entry %r has no usable URL for this site; skipped",
+                        entry_url,
+                    )
+                    continue
                 entry_url = f"https://www.youtube.com/watch?v={entry_url}"
 
             # Classify from the ORIGINAL yt-dlp fields (before the title->url
@@ -407,9 +444,10 @@ def expand_playlist(url, cancel_event=None, on_retry=None, max_videos=None):
             # availability AND channel metadata). That is not proof of
             # unavailability, so verify this single video with a lightweight full
             # extraction - only for ambiguous entries, never for the whole
-            # playlist, to avoid a per-item network round trip.
+            # playlist, to avoid a per-item network round trip. That quirk is
+            # YouTube's: another site's thin entry is kept as listed.
             full_info = None
-            if decision is playlist_utils.AVAILABILITY_UNKNOWN:
+            if decision is playlist_utils.AVAILABILITY_UNKNOWN and not other_site:
                 keep, full_info = _resolve_ambiguous_entry(entry_url)
                 if not keep:
                     continue
@@ -428,7 +466,9 @@ def expand_playlist(url, cancel_event=None, on_retry=None, max_videos=None):
                 "url": entry_url,
                 "title": source_entry.get("title") or entry_url,
                 "duration": source_entry.get("duration"),
-                "thumbnail": _best_thumbnail_url(source_entry),
+                "thumbnail": _best_thumbnail_url(
+                    source_entry, youtube_fallback=not other_site
+                ),
                 "publish_date": publish_date,
                 "upload_date": source_entry.get("upload_date"),
                 "timestamp": source_entry.get("timestamp"),
@@ -437,7 +477,7 @@ def expand_playlist(url, cancel_event=None, on_retry=None, max_videos=None):
             })
 
         if not raw_entries:
-            original_count = len(list(info.get("entries") or []))
+            original_count = len(list(cast(Any, info.get("entries") or [])))
             if original_count > 0:
                 # EXPECTED_EMPTY, not a failure: every entry was explicitly
                 # unavailable, which the user is told about through the UI (§2).
@@ -489,7 +529,7 @@ def expand_playlist(url, cancel_event=None, on_retry=None, max_videos=None):
     }
 
 
-def _best_thumbnail_url(raw_entry):
+def _best_thumbnail_url(raw_entry, youtube_fallback=True):
     thumbnail = raw_entry.get("thumbnail")
     if thumbnail:
         return thumbnail
@@ -499,7 +539,7 @@ def _best_thumbnail_url(raw_entry):
         if best.get("url"):
             return best["url"]
     video_id = raw_entry.get("id")
-    if video_id:
+    if video_id and youtube_fallback:
         return f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
     return None
 
@@ -612,7 +652,7 @@ def download_clip(
     def _attempt():
         with yt_dlp.YoutubeDL(cast(Any, ydl_options)) as ydl:
             try:
-                info = ydl.extract_info(url, download=False)
+                info = ydl.extract_info(cast(str, url), download=False)
             except yt_dlp.utils.DownloadError as exc:
                 if format_id and not _is_transient_error(exc):
                     # Translated into an actionable message for the user; the
